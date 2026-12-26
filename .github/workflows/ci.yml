@@ -44,6 +44,9 @@ jobs:
           print("Synthetic smoke-test dataset ready under ./smoke_data")
           PY
 
+      - name: Check gradients, Adam state and partitioning
+        run: python -m unittest test_compare
+
       - name: Run train.py smoke test
         run: |
           python train.py \

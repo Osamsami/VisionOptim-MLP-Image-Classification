@@ -1,129 +1,42 @@
-# VisionOptim
+# VisionOptim | Comparing SGD and Adam
 
-**A Multi-Layer Perceptron for image classification, implemented entirely from scratch in NumPy.**
+The old [notebook](VisionOptim/notebook/VisionOptim.ipynb) called a plain gradient step “Adam” and inspected test data each epoch. Its optimizer ranking is withdrawn. The old figures under VisionOptim/visuals are historical. The reusable [MLP](src/mlp.py) already contained Adam. Both methods now share its gradients.
 
-VisionOptim trains a hand-rolled MLP (manual forward pass, manual backpropagation, ReLU/softmax, cross-entropy loss) on natural scene images, and compares how four different learning-rate strategies affect convergence and accuracy. No TensorFlow, PyTorch, or scikit-learn — every piece of the model and its evaluation metrics is implemented with plain NumPy.
+## Reproduce the measured comparison
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
-[![CI](https://github.com/Osamsami/VisionOptim-MLP-Image-Classification/actions/workflows/ci.yml/badge.svg)](https://github.com/Osamsami/VisionOptim-MLP-Image-Classification/actions/workflows/ci.yml)
-[![NumPy](https://img.shields.io/badge/built%20with-NumPy-013243.svg?logo=numpy&logoColor=white)](https://numpy.org/)
+From this repository root in a Python 3.11 environment:
 
----
+~~~sh
+python -m pip install -r requirements.txt
+python -m unittest test_compare
+python compare.py --out runs/reproduction
+~~~
 
-## Overview
+[Corrected notebook](VisionOptim/notebook/MatchedOptimizers.ipynb) (Jupyter optional) · [Measured results and environment](results/digits.json)
 
-- **Model**: a 1-hidden-layer MLP (`input → Dense → ReLU → Dense → Softmax`), with forward pass, backpropagation, and parameter updates all implemented by hand — no autograd, no ML framework.
-- **Optimization comparison**: the notebook trains four separate models under a constant learning rate, learning-rate scheduling (exponential decay), reduce-on-plateau, and an Adam-labeled configuration, and compares their loss/accuracy curves.
-- **Evaluation**: every run reports both training accuracy and held-out test accuracy (on the dataset's `seg_test` split), plus a from-scratch confusion matrix and per-class precision/recall/F1 report.
-- **Reusable pipeline**: the core MLP logic also lives in [`src/mlp.py`](src/mlp.py), used by a standalone [`train.py`](train.py) script that trains a model and saves its weights, and by [`app.py`](app.py), a Streamlit demo that loads those weights to classify an uploaded image.
+The offline benchmark uses scikit-learn's 8×8 digits, scaled by 16. Stratified splits use seeds 19 and 23. There are 1,077 training, 360 validation and 360 test examples. For each seed (7, 42, 123), both optimizers start from identical weights, use the same mini-batch permutations, 64 ReLU hidden units, batch size 64 and 20 epochs. Each method gets three learning rates. Selection minimizes the mean final validation cross-entropy across seeds. Both rates are frozen before the deterministic refits and single final test pass per fit.
 
-## Dataset
+| Method | Rates tried | Selected | Test accuracy, mean ± sample SD |
+|---|---|---:|---:|
+| Plain SGD | 0.01, 0.05, 0.1 | 0.1 | 88.06% ± 1.00 pp |
+| Adam | 0.0003, 0.001, 0.003 | 0.003 | 95.74% ± 0.42 pp |
 
-[Intel Image Classification](https://www.kaggle.com/datasets/puneet6060/intel-image-classification) — ~25,000 natural scene images across 6 classes: `buildings`, `forest`, `glacier`, `mountain`, `sea`, `street`.
+![Measured validation loss across matched seeds](results/digits.png)
 
-The dataset is **not included** in this repository (too large for version control). To use it:
+Variation here is across initialization and batch order on a fixed split. Both selected rates sit at a grid boundary. The result is specific to this budget and dataset. It cannot establish a general optimizer ranking or a natural-scene result.
 
-1. Download and unzip it from Kaggle (link above).
-2. Arrange it locally as:
-   ```
-   data/
-     seg_train/<class_name>/*.jpg
-     seg_test/<class_name>/*.jpg
-   ```
-3. Either keep it at `./data` relative to wherever you run the notebook/scripts from, or point `VISIONOPTIM_DATA_PATH` at its location.
+## Update equations
 
-## Model & Training Details
+Given the mini-batch gradient g, SGD subtracts lr × g. Adam maintains m = 0.9 m + 0.1 g and v = 0.999 v + 0.001 g². At step t it divides them by 1 - 0.9^t and 1 - 0.999^t respectively and subtracts lr × corrected_m / (sqrt(corrected_v) + 1e-8) elementwise. Changing only the learning rate cannot implement Adam.
 
-| | |
-|---|---|
-| Architecture | `Dense(input=64×64×3) → ReLU → Dense(hidden=128) → Softmax(6)` |
-| Preprocessing | resize to 64×64, normalize to `[0, 1]`, flatten |
-| Loss | categorical cross-entropy |
-| Optimizers compared | constant LR, LR scheduling, reduce-on-plateau, Adam |
-| Framework | none — forward/backward pass and gradients are hand-written NumPy |
+## Intel natural scenes (unverified)
 
-## Results
+Obtain the [original data](https://www.kaggle.com/datasets/puneet6060/intel-image-classification) separately. Put six matching class folders inside data/seg_train and data/seg_test. The new experiment reserves 20% of seg_train for validation and leaves seg_test for final scoring. It uses 32×32 images and stops on exact cross-split image duplication. Intel files were unavailable for the reported run.
 
-Each of the four training runs in the notebook reports **both** training accuracy and held-out test accuracy (evaluated on `seg_test`, which the model never trains on) every epoch, along with a final train-vs-test comparison chart and a per-class precision/recall/F1 report. Actual numbers depend on the local run (dataset sample size, `limit_per_class`, epoch count, etc.) — run the notebook or `train.py` to reproduce them for your own setup. Training/loss curves and comparison charts from prior runs are saved under [`VisionOptim/visuals/`](VisionOptim/visuals/).
-
-## Live Demo
-
-A hosted Streamlit demo is planned for a later phase — link will be added here once deployed. In the meantime, run it locally:
-
-```bash
+~~~sh
+python compare.py --intel data --out runs/intel
+python train.py --data-dir data
 streamlit run app.py
-```
+~~~
 
-## Project Structure
-
-```
-.
-├── VisionOptim/
-│   ├── notebook/VisionOptim.ipynb   # main experiment notebook
-│   └── visuals/                     # saved training/comparison plots
-├── src/
-│   └── mlp.py                       # shared from-scratch MLP implementation
-├── train.py                         # standalone training script -> models/*.npz
-├── app.py                           # Streamlit demo (upload image, get prediction)
-├── models/                          # saved model weights (git-ignored)
-├── requirements.txt
-├── Dockerfile
-└── .github/workflows/ci.yml         # installs deps, runs a training smoke test
-```
-
-## Installation & Usage
-
-### 1. Clone and install dependencies
-
-```bash
-git clone https://github.com/Osamsami/VisionOptim-MLP-Image-Classification.git
-cd VisionOptim-MLP-Image-Classification
-python -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
-```
-
-### 2. Get the dataset
-
-See [Dataset](#dataset) above. Set `VISIONOPTIM_DATA_PATH` if it's not at `./data`:
-
-```bash
-export VISIONOPTIM_DATA_PATH=/path/to/dataset
-```
-
-### 3a. Run the notebook
-
-```bash
-jupyter notebook VisionOptim/notebook/VisionOptim.ipynb
-```
-
-### 3b. Or train from the command line
-
-```bash
-python train.py --epochs 20 --hidden-size 128
-```
-
-This saves weights to `models/mlp_weights.npz`.
-
-### 4. Try the Streamlit demo
-
-```bash
-streamlit run app.py
-```
-
-Upload an image and get a predicted class from the trained model.
-
-### Docker
-
-```bash
-docker build -t visionoptim .
-docker run -p 8501:8501 -v /path/to/dataset:/app/data visionoptim
-```
-
-## Tech Stack
-
-Python · NumPy · OpenCV · Matplotlib · Streamlit
-
-## License
-
-[MIT](LICENSE) © Osam Sami
+The last two commands are the separate Adam demo (default 64×64, up to 1,000 files per class). It uses validation from seg_train only. No demo weights, live deployment or current UI test are implied.

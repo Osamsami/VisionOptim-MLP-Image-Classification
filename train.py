@@ -1,9 +1,7 @@
 """Standalone training script for the from-scratch NumPy MLP.
 
-Trains on `<data-dir>/seg_train`, evaluates on a held-out split (uses
-`<data-dir>/seg_test` if present, otherwise carves one out of the training
-data), and saves the learned weights so they can be reused by app.py without
-retraining.
+Fit Adam on seg_train with a separate validation partition. Final evaluation
+on seg_test is reserved for compare.py. Save weights for the Streamlit app.
 
 Usage:
     python train.py --data-dir ./data --epochs 20 --hidden-size 128
@@ -49,7 +47,7 @@ def parse_args(argv=None):
         "--val-split",
         type=float,
         default=0.2,
-        help="Fraction of seg_train held out for validation when seg_test is absent.",
+        help="Fraction of seg_train held out for validation.",
     )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(
@@ -64,7 +62,6 @@ def main(argv=None) -> int:
     args = parse_args(argv)
 
     train_dir = os.path.join(args.data_dir, "seg_train")
-    test_dir = os.path.join(args.data_dir, "seg_test")
 
     if not os.path.isdir(train_dir):
         print(f"error: training data not found at '{train_dir}'.", file=sys.stderr)
@@ -81,18 +78,11 @@ def main(argv=None) -> int:
     )
     print(f"Loaded {X_train.shape[0]} training images across {len(class_names)} classes: {class_names}")
 
-    if os.path.isdir(test_dir):
-        print(f"Loading held-out test data from {test_dir} ...")
-        X_val, y_val, _ = load_dataset(
-            test_dir, img_size=args.img_size, limit_per_class=args.limit_per_class
-        )
-        print(f"Loaded {X_val.shape[0]} held-out test images.")
-    else:
-        print(f"No seg_test/ found under {args.data_dir}; splitting seg_train instead.")
-        X_train, y_train, X_val, y_val = train_val_split(
-            X_train, y_train, val_fraction=args.val_split, seed=args.seed
-        )
-        print(f"Train: {X_train.shape[0]} images, Held-out: {X_val.shape[0]} images.")
+    if not 0 < args.val_split < 1 or int(len(X_train) * args.val_split) < 1:
+        raise ValueError("Need a nonempty training and validation set")
+    X_train, y_train, X_val, y_val = train_val_split(
+        X_train, y_train, val_fraction=args.val_split, seed=args.seed
+    )
 
     if X_train.shape[0] == 0:
         print("error: no training images were loaded.", file=sys.stderr)
@@ -125,7 +115,7 @@ def main(argv=None) -> int:
 
     if len(X_val):
         preds, _ = model.predict(X_val)
-        print("\nHeld-out classification report:")
+        print("\nValidation classification report:")
         print(classification_report(y_val, preds, class_names))
 
     model.save(args.output, class_names=class_names, img_size=args.img_size)
