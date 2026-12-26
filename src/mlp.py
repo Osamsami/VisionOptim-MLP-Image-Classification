@@ -19,7 +19,7 @@ IMG_SIZE = 64
 
 class MLP:
     """A single-hidden-layer perceptron: Dense -> ReLU -> Dense -> Softmax,
-    trained with the Adam optimizer.
+    trained with Adam (default) or SGD.
     """
 
     def __init__(self, input_size: int, hidden_size: int, output_size: int, seed: int | None = None):
@@ -61,8 +61,8 @@ class MLP:
         self.A2 = self.softmax(self.Z2)
         return self.A2
 
-    def backward(self, X, y, lr, beta1=0.9, beta2=0.999, eps=1e-8):
-        """Backprop + an Adam parameter update."""
+    def backward(self, X, y, lr, beta1=0.9, beta2=0.999, eps=1e-8, *, optimizer="adam"):
+        """Shared cross-entropy gradients. Adam maintains state per update."""
         m = X.shape[0]
         one_hot = np.zeros_like(self.A2)
         one_hot[np.arange(m), y] = 1
@@ -78,6 +78,12 @@ class MLP:
 
         grads = {"W1": dW1, "b1": db1, "W2": dW2, "b2": db2}
 
+        if optimizer == "sgd":
+            for name, grad in grads.items():
+                setattr(self, name, getattr(self, name) - lr * grad)
+            return
+        if optimizer != "adam":
+            raise ValueError("expected sgd or adam")
         self._t += 1
         for name, grad in grads.items():
             self._m[name] = beta1 * self._m[name] + (1 - beta1) * grad
